@@ -28,6 +28,20 @@ x86/
 [Aa][Rr][Mm]64/
 bld/
 [Bb]in/
+
+# Package the CyberEye2077 Native Settings UI integration.
+!bin/
+bin/*
+!bin/x64/
+bin/x64/*
+!bin/x64/plugins/
+bin/x64/plugins/*
+!bin/x64/plugins/cyber_engine_tweaks/
+bin/x64/plugins/cyber_engine_tweaks/*
+!bin/x64/plugins/cyber_engine_tweaks/mods/
+bin/x64/plugins/cyber_engine_tweaks/mods/*
+!bin/x64/plugins/cyber_engine_tweaks/mods/CyberEye2077/
+!bin/x64/plugins/cyber_engine_tweaks/mods/CyberEye2077/init.lua
 [Oo]bj/
 [Ll]og/
 [Ll]ogs/

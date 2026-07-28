@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <string>
@@ -26,14 +27,32 @@ const RED4ext::v1::Sdk* gRed4extSdk{};
 std::atomic<float> gGazeX{0.5F}, gGazeY{0.5F};
 std::atomic<float> gHeadPitch{0.0F}, gHeadYaw{0.0F};
 std::atomic<bool> gGazeValid{false}, gHeadValid{false};
+std::atomic<bool> gScannerActive{false};
+std::atomic<bool> gGameplayActive{false};
+std::atomic<bool> gScannerTargetDetected{false};
+std::atomic<float> gScannerZoom{1.0F};
 
 RED4ext::CClassFunction* gSetLocalOrientation{};
 float gFilteredYaw{};
 float gFilteredPitch{};
+float gFilteredVisualHeadYaw{};
+float gFilteredVisualHeadPitch{};
 float gHeadCenterYaw{};
 float gHeadCenterPitch{};
 bool gHeadCentered{};
 bool gWasAiming{};
+bool gSettingsLoaded{};
+bool gHeadMouseReady{};
+bool gGameplayCameraAvailable{};
+HWND gAdsDotWindow{};
+bool gQuickhackTrackingHeld{};
+std::chrono::steady_clock::time_point gQuickhackHoldUntil{};
+bool gGameWasForeground{};
+std::chrono::steady_clock::time_point gResumeNeutralUntil{};
+float gPreviousHeadYaw{};
+float gPreviousHeadPitch{};
+float gHeadMouseRemainderX{};
+float gHeadMouseRemainderY{};
 
 struct Settings
 {
@@ -43,14 +62,34 @@ struct Settings
     bool toggleBeep{true};
     bool trackingWhileAiming{false};
     bool snapOnADS{true};
-    float snapYawCountsPerRadian{575.0F};
-    float snapPitchCountsPerRadian{575.0F};
+    float snapYawCountsPerRadian{2000.0F};
+    float snapPitchCountsPerRadian{2000.0F};
     bool gazeEnabled{true};
     bool headEnabled{true};
-    float gazeYaw{0.45F};
-    float gazePitch{-0.30F};
-    float headYaw{-1.10F};
-    float headPitch{1.25F};
+    bool quickhackListGazeGuard{true};
+    bool holdScannerCameraOnRightClick{true};
+    bool extendedHeadRotation{false};
+    bool precisionScanGaze{true};
+    bool extendedVisualHeadView{true};
+    bool adsTargetDot{false};
+    float gazeYaw{0.12F};
+    float gazePitch{-0.17F};
+    float headYaw{-0.55F};
+    float headPitch{0.50F};
+    float zoomSensitivityScale{0.60F};
+    float scanSensitivityScale{0.60F};
+    float quickhackListBoundary{0.32F};
+    float extendedHeadYawScale{3.0F};
+    float extendedHeadPitchScale{2.0F};
+    float headMouseCountsPerRadian{575.0F};
+    float extendedHeadSmoothing{0.92F};
+    float scanGazeSmoothing{0.82F};
+    float scanDeadzone{0.03F};
+    float scanMaxGazeStep{0.04F};
+    float scanGazeSensitivity1x{1.0F};
+    float scanGazeSensitivity6x{0.28F};
+    float scanHeadSensitivity1x{1.0F};
+    float scanHeadSensitivity6x{0.38F};
     float deadzone{0.08F};
     float gazeSmoothing{0.90F};
     float cameraSmoothing{0.88F};
@@ -64,6 +103,8 @@ bool gTrackingEnabled{true};
 float gStableGazeX{0.5F};
 float gStableGazeY{0.5F};
 bool gStableGazeReady{};
+float gHeldGazeYaw{};
+float gHeldGazePitch{};
 
 void logInfo(const char* text)
 {
@@ -75,6 +116,85 @@ void logError(const char* text)
 {
     OutputDebugStringA(text);
     OutputDebugStringA("\n");
+}
+
+LRESULT CALLBACK adsDotWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+void hideAdsTargetDot()
+{
+    if (gAdsDotWindow) ShowWindow(gAdsDotWindow, SW_HIDE);
+}
+
+void updateAdsTargetDot(float yaw, float pitch, bool visible)
+{
+    if (!visible)
+    {
+        hideAdsTargetDot();
+        return;
+    }
+
+    HWND gameWindow = GetForegroundWindow();
+    DWORD processId{};
+    GetWindowThreadProcessId(gameWindow, &processId);
+    if (!gameWindow || processId != GetCurrentProcessId())
+    {
+        hideAdsTargetDot();
+        return;
+    }
+
+    if (!gAdsDotWindow)
+    {
+        HMODULE module{};
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(&updateAdsTargetDot), &module);
+        WNDCLASSW windowClass{};
+        windowClass.lpfnWndProc = adsDotWindowProc;
+        windowClass.hInstance = module;
+        windowClass.lpszClassName = L"CyberEye2077ADSTargetDot";
+        windowClass.hbrBackground = CreateSolidBrush(RGB(0, 229, 255));
+        RegisterClassW(&windowClass);
+        gAdsDotWindow = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+            windowClass.lpszClassName, L"", WS_POPUP, 0, 0, 7, 7,
+            nullptr, nullptr, module, nullptr);
+        if (!gAdsDotWindow) return;
+        SetWindowRgn(gAdsDotWindow, CreateEllipticRgn(0, 0, 7, 7), TRUE);
+    }
+
+    RECT client{};
+    if (!GetClientRect(gameWindow, &client))
+    {
+        hideAdsTargetDot();
+        return;
+    }
+    POINT origin{client.left, client.top};
+    ClientToScreen(gameWindow, &origin);
+    const float halfWidth = static_cast<float>(client.right - client.left) * 0.5F;
+    const float halfHeight = static_cast<float>(client.bottom - client.top) * 0.5F;
+    // Use the same mouse-count values as ADS snap rather than camera FOV. This
+    // keeps the marker's motion tied to the configured snap strength.
+    constexpr float countsPerScreen = 1200.0F;
+    const float snapScale = std::clamp(gSettings.zoomSensitivityScale, 0.0F, 1.0F);
+    const float snapX =
+        yaw * std::max(0.0F, gSettings.snapYawCountsPerRadian) * snapScale;
+    const float snapY =
+        -pitch * std::max(0.0F, gSettings.snapPitchCountsPerRadian) * snapScale;
+    const int clientWidth = static_cast<int>(client.right - client.left);
+    const int clientHeight = static_cast<int>(client.bottom - client.top);
+    const int localX = std::clamp(
+        static_cast<int>(std::lround(halfWidth + snapX / countsPerScreen *
+            halfWidth * 2.0F)), 3, std::max(3, clientWidth - 4));
+    const int localY = std::clamp(
+        static_cast<int>(std::lround(halfHeight + snapY / countsPerScreen *
+            halfHeight * 2.0F)), 3, std::max(3, clientHeight - 4));
+    const int x = origin.x + localX - 3;
+    const int y = origin.y + localY - 3;
+    SetWindowPos(gAdsDotWindow, HWND_TOPMOST, x, y, 7, 7,
+        SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
 std::filesystem::path pluginDirectory()
@@ -101,7 +221,7 @@ float readFloat(const std::filesystem::path& path, const wchar_t* key, float fal
 
 void loadSettings()
 {
-    const auto path = pluginDirectory() / L"CyberpunkTobii.ini";
+    const auto path = pluginDirectory() / L"CyberEye2077.ini";
     gSettings.enabled = GetPrivateProfileIntW(L"Tracking", L"Enabled", 1, path.c_str()) != 0;
     gSettings.toggleEnabled =
         GetPrivateProfileIntW(L"Tracking", L"ToggleEnabled", 1, path.c_str()) != 0;
@@ -119,10 +239,50 @@ void loadSettings()
         readFloat(path, L"SnapPitchCountsPerRadian", gSettings.snapPitchCountsPerRadian);
     gSettings.gazeEnabled = GetPrivateProfileIntW(L"Tracking", L"GazeEnabled", 1, path.c_str()) != 0;
     gSettings.headEnabled = GetPrivateProfileIntW(L"Tracking", L"HeadEnabled", 1, path.c_str()) != 0;
+    gSettings.quickhackListGazeGuard =
+        GetPrivateProfileIntW(L"Tracking", L"QuickhackListGazeGuard", 1, path.c_str()) != 0;
+    gSettings.holdScannerCameraOnRightClick =
+        GetPrivateProfileIntW(L"Tracking", L"HoldScannerCameraOnRightClick", 1, path.c_str()) != 0;
+    gSettings.extendedHeadRotation =
+        GetPrivateProfileIntW(L"Tracking", L"ExtendedHeadRotation", 0, path.c_str()) != 0;
+    gSettings.precisionScanGaze =
+        GetPrivateProfileIntW(L"Tracking", L"PrecisionScanGaze", 1, path.c_str()) != 0;
+    gSettings.extendedVisualHeadView =
+        GetPrivateProfileIntW(L"Tracking", L"ExtendedVisualHeadView", 1, path.c_str()) != 0;
+    gSettings.adsTargetDot =
+        GetPrivateProfileIntW(L"Tracking", L"ADSTargetDot", 0, path.c_str()) != 0;
     gSettings.gazeYaw = readFloat(path, L"GazeYawRadians", gSettings.gazeYaw);
     gSettings.gazePitch = readFloat(path, L"GazePitchRadians", gSettings.gazePitch);
     gSettings.headYaw = readFloat(path, L"HeadYawScale", gSettings.headYaw);
     gSettings.headPitch = readFloat(path, L"HeadPitchScale", gSettings.headPitch);
+    gSettings.zoomSensitivityScale =
+        readFloat(path, L"ZoomSensitivityScale", gSettings.zoomSensitivityScale);
+    gSettings.scanSensitivityScale =
+        readFloat(path, L"ScanSensitivityScale", gSettings.scanSensitivityScale);
+    gSettings.quickhackListBoundary =
+        readFloat(path, L"QuickhackListBoundary", gSettings.quickhackListBoundary);
+    gSettings.extendedHeadYawScale =
+        readFloat(path, L"ExtendedHeadYawScale", gSettings.extendedHeadYawScale);
+    gSettings.extendedHeadPitchScale =
+        readFloat(path, L"ExtendedHeadPitchScale", gSettings.extendedHeadPitchScale);
+    gSettings.headMouseCountsPerRadian =
+        readFloat(path, L"HeadMouseCountsPerRadian", gSettings.headMouseCountsPerRadian);
+    gSettings.extendedHeadSmoothing =
+        readFloat(path, L"ExtendedHeadSmoothing", gSettings.extendedHeadSmoothing);
+    gSettings.scanGazeSmoothing =
+        readFloat(path, L"ScanGazeSmoothing", gSettings.scanGazeSmoothing);
+    gSettings.scanDeadzone =
+        readFloat(path, L"ScanDeadzone", gSettings.scanDeadzone);
+    gSettings.scanMaxGazeStep =
+        readFloat(path, L"ScanMaxGazeStepPerFrame", gSettings.scanMaxGazeStep);
+    gSettings.scanGazeSensitivity1x =
+        readFloat(path, L"ScanGazeSensitivity1x", gSettings.scanGazeSensitivity1x);
+    gSettings.scanGazeSensitivity6x =
+        readFloat(path, L"ScanGazeSensitivity6x", gSettings.scanGazeSensitivity6x);
+    gSettings.scanHeadSensitivity1x =
+        readFloat(path, L"ScanHeadSensitivity1x", gSettings.scanHeadSensitivity1x);
+    gSettings.scanHeadSensitivity6x =
+        readFloat(path, L"ScanHeadSensitivity6x", gSettings.scanHeadSensitivity6x);
     gSettings.deadzone = readFloat(path, L"Deadzone", gSettings.deadzone);
     gSettings.gazeSmoothing = readFloat(path, L"GazeSmoothing", gSettings.gazeSmoothing);
     gSettings.cameraSmoothing = readFloat(path, L"CameraSmoothing", gSettings.cameraSmoothing);
@@ -132,6 +292,248 @@ void loadSettings()
     gSettings.wheelGazeCursor =
         GetPrivateProfileIntW(L"Tracking", L"WheelGazeCursor", 1, path.c_str()) != 0;
     gTrackingEnabled = gSettings.enabled;
+    gSettingsLoaded = true;
+}
+
+void writeBool(const wchar_t* key, bool value)
+{
+    const auto path = pluginDirectory() / L"CyberEye2077.ini";
+    WritePrivateProfileStringW(L"Tracking", key, value ? L"1" : L"0", path.c_str());
+}
+
+void writeFloat(const wchar_t* key, float value)
+{
+    const auto path = pluginDirectory() / L"CyberEye2077.ini";
+    const auto text = std::to_wstring(value);
+    WritePrivateProfileStringW(L"Tracking", key, text.c_str(), path.c_str());
+}
+
+void ensureSettingsLoaded()
+{
+    if (!gSettingsLoaded) loadSettings();
+}
+
+void getBoolSetting(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, bool* out, int64_t)
+{
+    int32_t id{};
+    RED4ext::GetParameter(frame, &id);
+    frame->code++;
+    ensureSettingsLoaded();
+    if (!out) return;
+    switch (id)
+    {
+    case 0: *out = gTrackingEnabled; break;
+    case 1: *out = gSettings.gazeEnabled; break;
+    case 2: *out = gSettings.headEnabled; break;
+    case 3: *out = gSettings.trackingWhileAiming; break;
+    case 4: *out = gSettings.snapOnADS; break;
+    case 5: *out = gSettings.wheelGazeCursor; break;
+    case 6: *out = gSettings.quickhackListGazeGuard; break;
+    case 8: *out = gSettings.holdScannerCameraOnRightClick; break;
+    case 9: *out = gSettings.extendedHeadRotation; break;
+    case 11: *out = gSettings.precisionScanGaze; break;
+    case 12: *out = gSettings.extendedVisualHeadView; break;
+    case 13: *out = gSettings.adsTargetDot; break;
+    default: *out = false; break;
+    }
+}
+
+void setBoolSetting(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*, int64_t)
+{
+    int32_t id{};
+    bool value{};
+    RED4ext::GetParameter(frame, &id);
+    RED4ext::GetParameter(frame, &value);
+    frame->code++;
+    ensureSettingsLoaded();
+    switch (id)
+    {
+    case 0:
+        gSettings.enabled = value;
+        gTrackingEnabled = value;
+        gHeadCentered = false;
+        gStableGazeReady = false;
+        writeBool(L"Enabled", value);
+        break;
+    case 1: gSettings.gazeEnabled = value; writeBool(L"GazeEnabled", value); break;
+    case 2:
+        gSettings.headEnabled = value;
+        gHeadCentered = false;
+        writeBool(L"HeadEnabled", value);
+        break;
+    case 3:
+        gSettings.trackingWhileAiming = value;
+        writeBool(L"TrackingWhileAiming", value);
+        break;
+    case 4: gSettings.snapOnADS = value; writeBool(L"SnapOnADS", value); break;
+    case 5: gSettings.wheelGazeCursor = value; writeBool(L"WheelGazeCursor", value); break;
+    case 6:
+        gSettings.quickhackListGazeGuard = value;
+        writeBool(L"QuickhackListGazeGuard", value);
+        break;
+    case 7:
+        // Runtime state reported by the CET bridge from the player's actual
+        // vision-mode blackboard. This is not a persisted user setting.
+        gScannerActive.store(value, std::memory_order_release);
+        break;
+    case 8:
+        gSettings.holdScannerCameraOnRightClick = value;
+        writeBool(L"HoldScannerCameraOnRightClick", value);
+        break;
+    case 9:
+        gSettings.extendedHeadRotation = value;
+        gHeadMouseReady = false;
+        gFilteredVisualHeadYaw = 0.0F;
+        gFilteredVisualHeadPitch = 0.0F;
+        writeBool(L"ExtendedHeadRotation", value);
+        break;
+    case 10:
+        // Runtime state reported by CET. Fail closed so mouse injection cannot
+        // run in pre-game, loading, paused, or menu states.
+        gGameplayActive.store(value, std::memory_order_release);
+        if (!value)
+        {
+            gHeadMouseReady = false;
+            gHeadMouseRemainderX = 0.0F;
+            gHeadMouseRemainderY = 0.0F;
+        }
+        break;
+    case 11:
+        gSettings.precisionScanGaze = value;
+        writeBool(L"PrecisionScanGaze", value);
+        break;
+    case 12:
+        gSettings.extendedVisualHeadView = value;
+        writeBool(L"ExtendedVisualHeadView", value);
+        break;
+    case 13:
+        gSettings.adsTargetDot = value;
+        writeBool(L"ADSTargetDot", value);
+        break;
+    case 14:
+        gScannerTargetDetected.store(value, std::memory_order_release);
+        break;
+    default: break;
+    }
+}
+
+void getFloatSetting(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, float* out, int64_t)
+{
+    int32_t id{};
+    RED4ext::GetParameter(frame, &id);
+    frame->code++;
+    ensureSettingsLoaded();
+    if (!out) return;
+    switch (id)
+    {
+    case 0: *out = std::abs(gSettings.gazeYaw); break;
+    case 1: *out = std::abs(gSettings.gazePitch); break;
+    case 2: *out = std::abs(gSettings.headYaw); break;
+    case 3: *out = std::abs(gSettings.headPitch); break;
+    case 4: *out = gSettings.zoomSensitivityScale; break;
+    case 5: *out = gSettings.scanSensitivityScale; break;
+    case 6: *out = gSettings.deadzone; break;
+    case 7: *out = gSettings.gazeSmoothing; break;
+    case 8: *out = gSettings.cameraSmoothing; break;
+    case 9: *out = gSettings.snapYawCountsPerRadian; break;
+    case 10: *out = gSettings.snapPitchCountsPerRadian; break;
+    case 11: *out = gSettings.quickhackListBoundary; break;
+    case 12: *out = gSettings.extendedHeadYawScale; break;
+    case 13: *out = gSettings.extendedHeadPitchScale; break;
+    case 14: *out = gSettings.headMouseCountsPerRadian; break;
+    case 15: *out = gSettings.extendedHeadSmoothing; break;
+    case 16: *out = gSettings.scanGazeSmoothing; break;
+    case 17: *out = gSettings.scanDeadzone; break;
+    case 18: *out = gSettings.scanMaxGazeStep; break;
+    case 19: *out = gScannerZoom.load(std::memory_order_acquire); break;
+    case 20: *out = gSettings.scanGazeSensitivity1x; break;
+    case 21: *out = gSettings.scanGazeSensitivity6x; break;
+    case 22: *out = gSettings.scanHeadSensitivity1x; break;
+    case 23: *out = gSettings.scanHeadSensitivity6x; break;
+    default: *out = 0.0F; break;
+    }
+}
+
+void setFloatSetting(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*, int64_t)
+{
+    int32_t id{};
+    float value{};
+    RED4ext::GetParameter(frame, &id);
+    RED4ext::GetParameter(frame, &value);
+    frame->code++;
+    ensureSettingsLoaded();
+    switch (id)
+    {
+    case 0: gSettings.gazeYaw = value; writeFloat(L"GazeYawRadians", value); break;
+    case 1: gSettings.gazePitch = -value; writeFloat(L"GazePitchRadians", -value); break;
+    case 2: gSettings.headYaw = -value; writeFloat(L"HeadYawScale", -value); break;
+    case 3: gSettings.headPitch = value; writeFloat(L"HeadPitchScale", value); break;
+    case 4: gSettings.zoomSensitivityScale = value; writeFloat(L"ZoomSensitivityScale", value); break;
+    case 5: gSettings.scanSensitivityScale = value; writeFloat(L"ScanSensitivityScale", value); break;
+    case 6: gSettings.deadzone = value; writeFloat(L"Deadzone", value); break;
+    case 7: gSettings.gazeSmoothing = value; writeFloat(L"GazeSmoothing", value); break;
+    case 8: gSettings.cameraSmoothing = value; writeFloat(L"CameraSmoothing", value); break;
+    case 9:
+        gSettings.snapYawCountsPerRadian = value;
+        writeFloat(L"SnapYawCountsPerRadian", value);
+        break;
+    case 10:
+        gSettings.snapPitchCountsPerRadian = value;
+        writeFloat(L"SnapPitchCountsPerRadian", value);
+        break;
+    case 11:
+        gSettings.quickhackListBoundary = value;
+        writeFloat(L"QuickhackListBoundary", value);
+        break;
+    case 12:
+        gSettings.extendedHeadYawScale = value;
+        writeFloat(L"ExtendedHeadYawScale", value);
+        break;
+    case 13:
+        gSettings.extendedHeadPitchScale = value;
+        writeFloat(L"ExtendedHeadPitchScale", value);
+        break;
+    case 14:
+        gSettings.headMouseCountsPerRadian = value;
+        writeFloat(L"HeadMouseCountsPerRadian", value);
+        break;
+    case 15:
+        gSettings.extendedHeadSmoothing = value;
+        writeFloat(L"ExtendedHeadSmoothing", value);
+        break;
+    case 16:
+        gSettings.scanGazeSmoothing = value;
+        writeFloat(L"ScanGazeSmoothing", value);
+        break;
+    case 17:
+        gSettings.scanDeadzone = value;
+        writeFloat(L"ScanDeadzone", value);
+        break;
+    case 18:
+        gSettings.scanMaxGazeStep = value;
+        writeFloat(L"ScanMaxGazeStepPerFrame", value);
+        break;
+    case 19:
+        gScannerZoom.store(std::max(1.0F, value), std::memory_order_release);
+        break;
+    case 20:
+        gSettings.scanGazeSensitivity1x = value;
+        writeFloat(L"ScanGazeSensitivity1x", value);
+        break;
+    case 21:
+        gSettings.scanGazeSensitivity6x = value;
+        writeFloat(L"ScanGazeSensitivity6x", value);
+        break;
+    case 22:
+        gSettings.scanHeadSensitivity1x = value;
+        writeFloat(L"ScanHeadSensitivity1x", value);
+        break;
+    case 23:
+        gSettings.scanHeadSensitivity6x = value;
+        writeFloat(L"ScanHeadSensitivity6x", value);
+        break;
+    default: break;
+    }
 }
 
 void urlReceiver(const char* url, void* data)
@@ -201,6 +603,51 @@ bool updateCamera()
 {
     if (!gDevice) return false;
     tobii_device_process_callbacks(gDevice);
+    HWND foregroundWindow = GetForegroundWindow();
+    DWORD foregroundProcessId{};
+    if (foregroundWindow)
+        GetWindowThreadProcessId(foregroundWindow, &foregroundProcessId);
+    const bool gameForeground =
+        foregroundWindow && foregroundProcessId == GetCurrentProcessId();
+    if (!gameForeground)
+    {
+        hideAdsTargetDot();
+        if (gGameWasForeground)
+        {
+            // Discard offsets sampled while focus moves to another application.
+            // They are invalid when the game later resumes.
+            gFilteredYaw = 0.0F;
+            gFilteredPitch = 0.0F;
+            gFilteredVisualHeadYaw = 0.0F;
+            gFilteredVisualHeadPitch = 0.0F;
+            gHeldGazeYaw = 0.0F;
+            gHeldGazePitch = 0.0F;
+            gStableGazeReady = false;
+            gHeadCentered = false;
+            gHeadMouseReady = false;
+            gHeadMouseRemainderX = 0.0F;
+            gHeadMouseRemainderY = 0.0F;
+            gWasAiming = false;
+        }
+        gGameWasForeground = false;
+        return false;
+    }
+    if (!gGameWasForeground)
+    {
+        // Apply a centered camera first and allow fresh Tobii samples to settle
+        // before gaze/head tracking resumes.
+        gFilteredYaw = 0.0F;
+        gFilteredPitch = 0.0F;
+        gFilteredVisualHeadYaw = 0.0F;
+        gFilteredVisualHeadPitch = 0.0F;
+        gStableGazeReady = false;
+        gHeadCentered = false;
+        gResumeNeutralUntil =
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    }
+    gGameWasForeground = true;
+    if (!gGameplayActive.load(std::memory_order_acquire))
+        hideAdsTargetDot();
     if (gSettings.toggleEnabled && (GetAsyncKeyState(gSettings.toggleKey) & 1))
     {
         gTrackingEnabled = !gTrackingEnabled;
@@ -221,12 +668,70 @@ bool updateCamera()
 
     float yaw{};
     float pitch{};
-    const bool aiming = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+    const bool rightMouseDown = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
+    const bool scanning =
+        gScannerActive.load(std::memory_order_acquire) ||
+        (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
+    const bool aiming = rightMouseDown && !scanning;
     const bool startedAiming = aiming && !gWasAiming;
+    // Capture the complete tracked view before the first ADS frame disables
+    // tracking and begins smoothing the visual offset back toward zero.
+    const float preAdsYaw = gFilteredYaw;
+    const float preAdsPitch = gFilteredPitch;
+    const float preAdsHeadYaw = gFilteredVisualHeadYaw;
+    const float preAdsHeadPitch = gFilteredVisualHeadPitch;
     gWasAiming = aiming;
+    const bool quickhackListFocused =
+        scanning && gSettings.quickhackListGazeGuard &&
+        gGazeValid.load(std::memory_order_acquire) &&
+        gGazeX.load(std::memory_order_relaxed) <
+            std::clamp(gSettings.quickhackListBoundary, 0.05F, 0.50F);
+    const bool scannerCameraHeld =
+        scanning && rightMouseDown && gSettings.holdScannerCameraOnRightClick;
+    const bool scannerTargetDetected =
+        scanning && gScannerTargetDetected.load(std::memory_order_acquire);
+    const auto now = std::chrono::steady_clock::now();
+    if (!scanning || !gSettings.quickhackListGazeGuard)
+    {
+        gQuickhackTrackingHeld = false;
+    }
+    else if (scannerTargetDetected || quickhackListFocused)
+    {
+        // TargetingSystem can briefly lose the center-ray target while the
+        // quickhack list animates or the eye crosses list rows. Latch the hold
+        // so those short gaps cannot restart camera movement.
+        gQuickhackTrackingHeld = true;
+        gQuickhackHoldUntil = now + std::chrono::milliseconds(750);
+    }
+    else if (gQuickhackTrackingHeld && now >= gQuickhackHoldUntil)
+    {
+        gQuickhackTrackingHeld = false;
+    }
+    const bool gazeFrozen = gQuickhackTrackingHeld;
+    // Right mouse remains an explicit full-camera hold. Automatic target/list
+    // guarding freezes gaze only so head tracking remains available.
+    const bool trackingFrozen = scannerCameraHeld;
+    const float scannerZoom = std::max(
+        1.0F, gScannerZoom.load(std::memory_order_acquire));
+    const float scannerZoomBlend = std::clamp((scannerZoom - 1.0F) / 5.0F, 0.0F, 1.0F);
+    const float scannerGazeScale =
+        gSettings.scanGazeSensitivity1x +
+        (gSettings.scanGazeSensitivity6x - gSettings.scanGazeSensitivity1x) *
+        scannerZoomBlend;
+    const float scannerHeadScale =
+        gSettings.scanHeadSensitivity1x +
+        (gSettings.scanHeadSensitivity6x - gSettings.scanHeadSensitivity1x) *
+        scannerZoomBlend;
+    const float modeSensitivityScale = std::clamp(
+        aiming ? gSettings.zoomSensitivityScale :
+        (scanning ? gSettings.scanSensitivityScale : 1.0F),
+        0.0F, 1.0F);
     const bool trackingThisFrame =
-        gTrackingEnabled && (gSettings.trackingWhileAiming || !aiming);
-    if (trackingThisFrame && gSettings.gazeEnabled &&
+        gTrackingEnabled && now >= gResumeNeutralUntil &&
+        (gSettings.trackingWhileAiming || !aiming);
+    float visualHeadYaw{};
+    float visualHeadPitch{};
+    if (!trackingFrozen && !gazeFrozen && trackingThisFrame && gSettings.gazeEnabled &&
         gGazeValid.load(std::memory_order_acquire))
     {
         const float rawX = gGazeX.load(std::memory_order_relaxed);
@@ -237,12 +742,20 @@ bool updateCamera()
             gStableGazeY = rawY;
             gStableGazeReady = true;
         }
-        const float step = std::max(0.001F, gSettings.maxGazeStep);
-        const float limitedX = gStableGazeX + std::clamp(rawX - gStableGazeX, -step, step);
-        const float limitedY = gStableGazeY + std::clamp(rawY - gStableGazeY, -step, step);
-        const float gazeBlend = 1.0F - std::clamp(gSettings.gazeSmoothing, 0.0F, 0.99F);
-        gStableGazeX += (limitedX - gStableGazeX) * gazeBlend;
-        gStableGazeY += (limitedY - gStableGazeY) * gazeBlend;
+        const bool precisionScan = scanning && gSettings.precisionScanGaze;
+        const float step = std::max(0.001F,
+            precisionScan ? gSettings.scanMaxGazeStep : gSettings.maxGazeStep);
+        const float gazeBlend = 1.0F - std::clamp(
+            precisionScan ? gSettings.scanGazeSmoothing : gSettings.gazeSmoothing,
+            0.0F, 0.99F);
+        // Smooth the raw displacement, then apply the response limit. Applying
+        // smoothing after limiting multiplied the maximum step by gazeBlend
+        // (0.1 at the default), so normal fixations ended before gaze could
+        // leave the middle portion of the view.
+        gStableGazeX += std::clamp(
+            (rawX - gStableGazeX) * gazeBlend, -step, step);
+        gStableGazeY += std::clamp(
+            (rawY - gStableGazeY) * gazeBlend, -step, step);
 
         if (gSettings.wheelGazeCursor && (GetAsyncKeyState(VK_MENU) & 0x8000))
         {
@@ -254,10 +767,28 @@ bool updateCamera()
             SendInput(1, &input, sizeof(input));
         }
 
-        yaw += applyDeadzone(gStableGazeX - 0.5F) * 2.0F * gSettings.gazeYaw;
-        pitch += applyDeadzone(gStableGazeY - 0.5F) * 2.0F * gSettings.gazePitch;
+        const float deadzone = precisionScan ? gSettings.scanDeadzone : gSettings.deadzone;
+        const auto applyModeDeadzone = [deadzone](float value)
+        {
+            return std::abs(value) < deadzone ? 0.0F : value;
+        };
+        const float gazeModeScale = scanning
+            ? (precisionScan ? scannerGazeScale :
+                modeSensitivityScale * scannerGazeScale)
+            : modeSensitivityScale;
+        gHeldGazeYaw = applyModeDeadzone(gStableGazeX - 0.5F) * 2.0F *
+            gSettings.gazeYaw * gazeModeScale;
+        gHeldGazePitch = applyModeDeadzone(gStableGazeY - 0.5F) * 2.0F *
+            gSettings.gazePitch * gazeModeScale;
+        yaw += gHeldGazeYaw;
+        pitch += gHeldGazePitch;
     }
-    if (trackingThisFrame && gSettings.headEnabled &&
+    else if (!trackingFrozen && gazeFrozen && trackingThisFrame && gSettings.gazeEnabled)
+    {
+        yaw += gHeldGazeYaw;
+        pitch += gHeldGazePitch;
+    }
+    if (!trackingFrozen && trackingThisFrame && gSettings.headEnabled &&
         gHeadValid.load(std::memory_order_acquire))
     {
         const float currentPitch = gHeadPitch.load(std::memory_order_relaxed);
@@ -268,23 +799,125 @@ bool updateCamera()
             gHeadCenterYaw = currentYaw;
             gHeadCentered = true;
         }
-        pitch += (currentPitch - gHeadCenterPitch) * gSettings.headPitch;
-        yaw += (currentYaw - gHeadCenterYaw) * gSettings.headYaw;
+        if (gSettings.extendedHeadRotation &&
+            gGameplayActive.load(std::memory_order_acquire) &&
+            gGameplayCameraAvailable && !aiming)
+        {
+            // Head motion has already been transferred to the real game camera,
+            // so it must not be included in a later visual-offset ADS snap.
+            gFilteredVisualHeadYaw = 0.0F;
+            gFilteredVisualHeadPitch = 0.0F;
+            if (gHeadMouseReady)
+            {
+                const float blend =
+                    1.0F - std::clamp(gSettings.extendedHeadSmoothing, 0.0F, 0.98F);
+                const float filteredYaw =
+                    gPreviousHeadYaw + (currentYaw - gPreviousHeadYaw) * blend;
+                const float filteredPitch =
+                    gPreviousHeadPitch + (currentPitch - gPreviousHeadPitch) * blend;
+                const float counts = std::max(0.0F, gSettings.headMouseCountsPerRadian);
+                gHeadMouseRemainderX +=
+                    (filteredYaw - gPreviousHeadYaw) * gSettings.headYaw *
+                    std::max(0.0F, gSettings.extendedHeadYawScale) * counts *
+                    (scanning ? scannerHeadScale : modeSensitivityScale);
+                gHeadMouseRemainderY +=
+                    -(filteredPitch - gPreviousHeadPitch) * gSettings.headPitch *
+                    std::max(0.0F, gSettings.extendedHeadPitchScale) * counts *
+                    (scanning ? scannerHeadScale : modeSensitivityScale);
+                INPUT input{};
+                input.type = INPUT_MOUSE;
+                input.mi.dx = static_cast<LONG>(std::clamp(
+                    std::trunc(gHeadMouseRemainderX), -25.0F, 25.0F));
+                input.mi.dy = static_cast<LONG>(std::clamp(
+                    std::trunc(gHeadMouseRemainderY), -25.0F, 25.0F));
+                input.mi.dwFlags = MOUSEEVENTF_MOVE;
+                if (input.mi.dx != 0 || input.mi.dy != 0)
+                {
+                    SendInput(1, &input, sizeof(input));
+                    gHeadMouseRemainderX -= static_cast<float>(input.mi.dx);
+                    gHeadMouseRemainderY -= static_cast<float>(input.mi.dy);
+                }
+                gPreviousHeadYaw = filteredYaw;
+                gPreviousHeadPitch = filteredPitch;
+            }
+            else
+            {
+                gPreviousHeadYaw = currentYaw;
+                gPreviousHeadPitch = currentPitch;
+                gHeadMouseRemainderX = 0.0F;
+                gHeadMouseRemainderY = 0.0F;
+            }
+            gHeadMouseReady = true;
+        }
+        else
+        {
+            gHeadMouseReady = false;
+            const float visualYawScale =
+                gSettings.extendedVisualHeadView ? gSettings.extendedHeadYawScale : 1.0F;
+            const float visualPitchScale =
+                gSettings.extendedVisualHeadView ? gSettings.extendedHeadPitchScale : 1.0F;
+            visualHeadPitch = (currentPitch - gHeadCenterPitch) * gSettings.headPitch *
+                visualPitchScale * (scanning ? scannerHeadScale : modeSensitivityScale);
+            visualHeadYaw = (currentYaw - gHeadCenterYaw) * gSettings.headYaw *
+                visualYawScale * (scanning ? scannerHeadScale : modeSensitivityScale);
+            pitch += visualHeadPitch;
+            yaw += visualHeadYaw;
+        }
     }
-    yaw = std::clamp(yaw, -gSettings.maxYaw, gSettings.maxYaw);
-    pitch = std::clamp(pitch, -gSettings.maxPitch, gSettings.maxPitch);
+    else
+    {
+        gHeadMouseReady = false;
+        gHeadMouseRemainderX = 0.0F;
+        gHeadMouseRemainderY = 0.0F;
+    }
+    if (trackingFrozen)
+    {
+        yaw = gFilteredYaw;
+        pitch = gFilteredPitch;
+    }
+    const float maxYaw = gSettings.extendedVisualHeadView &&
+        !gSettings.extendedHeadRotation ? std::max(gSettings.maxYaw, 1.35F) : gSettings.maxYaw;
+    const float maxPitch = gSettings.extendedVisualHeadView &&
+        !gSettings.extendedHeadRotation ? std::max(gSettings.maxPitch, 0.65F) : gSettings.maxPitch;
+    yaw = std::clamp(yaw, -maxYaw, maxYaw);
+    pitch = std::clamp(pitch, -maxPitch, maxPitch);
     const float blend = 1.0F - std::clamp(gSettings.cameraSmoothing, 0.0F, 0.98F);
+    if (!trackingFrozen && !gSettings.extendedHeadRotation)
+    {
+        gFilteredVisualHeadYaw +=
+            (visualHeadYaw - gFilteredVisualHeadYaw) * blend;
+        gFilteredVisualHeadPitch +=
+            (visualHeadPitch - gFilteredVisualHeadPitch) * blend;
+    }
     gFilteredYaw += (yaw - gFilteredYaw) * blend;
     gFilteredPitch += (pitch - gFilteredPitch) * blend;
 
+    updateAdsTargetDot(gFilteredYaw, gFilteredPitch,
+        gSettings.adsTargetDot && gSettings.snapOnADS && gTrackingEnabled &&
+        gGameplayActive.load(std::memory_order_acquire) && !aiming && !scanning);
+
     if (startedAiming && gTrackingEnabled && gSettings.snapOnADS)
     {
+        const float gazeYaw = preAdsYaw - preAdsHeadYaw;
+        const float gazePitch = preAdsPitch - preAdsHeadPitch;
+        // Preserve the calibration used before the lower v0.5 gaze defaults.
+        // Snap strength represents normalized gaze displacement, not the
+        // chosen visual-camera sensitivity. The one-time transfer also occurs
+        // before ADS, so the continuous Zoom/ADS multiplier must not reduce it.
+        const float gazeYawCompensation =
+            0.36F / std::max(std::abs(gSettings.gazeYaw), 0.01F);
+        const float gazePitchCompensation =
+            0.24F / std::max(std::abs(gSettings.gazePitch), 0.01F);
         INPUT input{};
         input.type = INPUT_MOUSE;
         input.mi.dx = static_cast<LONG>(std::lround(
-            gFilteredYaw * std::max(0.0F, gSettings.snapYawCountsPerRadian)));
+            gazeYaw * gazeYawCompensation *
+                std::max(0.0F, gSettings.snapYawCountsPerRadian) +
+            preAdsHeadYaw * std::max(0.0F, gSettings.snapYawCountsPerRadian)));
         input.mi.dy = static_cast<LONG>(std::lround(
-            -gFilteredPitch * std::max(0.0F, gSettings.snapPitchCountsPerRadian)));
+            -gazePitch * gazePitchCompensation *
+                std::max(0.0F, gSettings.snapPitchCountsPerRadian) -
+            preAdsHeadPitch * std::max(0.0F, gSettings.snapPitchCountsPerRadian)));
         input.mi.dwFlags = MOUSEEVENTF_MOVE;
         if (input.mi.dx != 0 || input.mi.dy != 0)
             SendInput(1, &input, sizeof(input));
@@ -293,6 +926,8 @@ bool updateCamera()
         // gameplay aim. Clear the visual-only offset so the two remain aligned.
         gFilteredYaw = 0.0F;
         gFilteredPitch = 0.0F;
+        gFilteredVisualHeadYaw = 0.0F;
+        gFilteredVisualHeadPitch = 0.0F;
     }
 
     RED4ext::ScriptGameInstance gameInstance;
@@ -307,6 +942,7 @@ bool updateCamera()
     RED4ext::StackArgs_t noArgs;
     RED4ext::ExecuteFunction(player.instance, getCamera, &camera, noArgs);
     if (!camera) return false;
+    gGameplayCameraAvailable = true;
 
     const float sx = std::sin(gFilteredPitch * 0.5F);
     const float cx = std::cos(gFilteredPitch * 0.5F);
@@ -341,13 +977,66 @@ bool onUpdate(RED4ext::CGameApplication*) { return updateCamera(); }
 
 bool onExit(RED4ext::CGameApplication*)
 {
+    if (gAdsDotWindow)
+    {
+        DestroyWindow(gAdsDotWindow);
+        gAdsDotWindow = nullptr;
+    }
     gHeadCentered = false;
     gCameraReady = false;
     gStableGazeReady = false;
     gWasAiming = false;
+    gHeadMouseReady = false;
+    gHeadMouseRemainderX = 0.0F;
+    gHeadMouseRemainderY = 0.0F;
+    gFilteredVisualHeadYaw = 0.0F;
+    gFilteredVisualHeadPitch = 0.0F;
+    gGameplayCameraAvailable = false;
+    gQuickhackTrackingHeld = false;
+    gGameWasForeground = false;
+    gScannerActive.store(false, std::memory_order_release);
+    gGameplayActive.store(false, std::memory_order_release);
+    gScannerTargetDetected.store(false, std::memory_order_release);
+    gScannerZoom.store(1.0F, std::memory_order_release);
     return true;
 }
 
+}
+
+RED4EXT_C_EXPORT void RED4EXT_CALL RegisterTypes() {}
+
+RED4EXT_C_EXPORT void RED4EXT_CALL PostRegisterTypes()
+{
+    auto* rtti = RED4ext::CRTTISystem::Get();
+    RED4ext::CBaseFunction::Flags flags{.isNative = true, .isStatic = true};
+
+    auto* getBool = RED4ext::CGlobalFunction::Create(
+        "CyberEye2077GetBool", "CyberEye2077GetBool", &getBoolSetting);
+    getBool->flags = flags;
+    getBool->SetReturnType("Bool");
+    getBool->AddParam("Int32", "id");
+    rtti->RegisterFunction(getBool);
+
+    auto* setBool = RED4ext::CGlobalFunction::Create(
+        "CyberEye2077SetBool", "CyberEye2077SetBool", &setBoolSetting);
+    setBool->flags = flags;
+    setBool->AddParam("Int32", "id");
+    setBool->AddParam("Bool", "value");
+    rtti->RegisterFunction(setBool);
+
+    auto* getFloat = RED4ext::CGlobalFunction::Create(
+        "CyberEye2077GetFloat", "CyberEye2077GetFloat", &getFloatSetting);
+    getFloat->flags = flags;
+    getFloat->SetReturnType("Float");
+    getFloat->AddParam("Int32", "id");
+    rtti->RegisterFunction(getFloat);
+
+    auto* setFloat = RED4ext::CGlobalFunction::Create(
+        "CyberEye2077SetFloat", "CyberEye2077SetFloat", &setFloatSetting);
+    setFloat->flags = flags;
+    setFloat->AddParam("Int32", "id");
+    setFloat->AddParam("Float", "value");
+    rtti->RegisterFunction(setFloat);
 }
 
 RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle handle,
@@ -357,6 +1046,9 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle handle,
     {
         gPluginHandle = handle;
         gRed4extSdk = sdk;
+        auto* rtti = RED4ext::CRTTISystem::Get();
+        rtti->AddRegisterCallback(RegisterTypes);
+        rtti->AddPostRegisterCallback(PostRegisterTypes);
         const auto runtimePath = pluginDirectory() / L"tobii_stream_engine.dll";
         gTobiiLibrary = LoadLibraryExW(runtimePath.c_str(), nullptr,
             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -384,9 +1076,9 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle handle,
 
 RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* info)
 {
-    info->name = L"Cyberpunk Tobii Native";
-    info->author = L"CyberpunkTobii contributors";
-    info->version = RED4EXT_V1_SEMVER(0, 4, 1);
+    info->name = L"CyberEye2077";
+    info->author = L"CyberEye2077 contributors";
+    info->version = RED4EXT_V1_SEMVER(0, 5, 0);
     info->runtime = RED4EXT_V1_RUNTIME_VERSION_LATEST;
     info->sdk = RED4EXT_V1_SDK_VERSION_CURRENT;
 }
