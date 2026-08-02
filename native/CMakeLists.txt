@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(CyberEye2077 VERSION 0.5.0 LANGUAGES CXX)
+project(CyberEye2077 VERSION 0.5.1 LANGUAGES CXX)
 
 add_library(CyberEye2077 SHARED src/Main.cpp)
 target_compile_features(CyberEye2077 PRIVATE cxx_std_20)

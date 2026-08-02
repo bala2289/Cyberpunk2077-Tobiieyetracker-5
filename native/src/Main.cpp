@@ -29,6 +29,7 @@ std::atomic<float> gHeadPitch{0.0F}, gHeadYaw{0.0F};
 std::atomic<bool> gGazeValid{false}, gHeadValid{false};
 std::atomic<bool> gScannerActive{false};
 std::atomic<bool> gGameplayActive{false};
+std::atomic<bool> gVehicleActive{false};
 std::atomic<bool> gScannerTargetDetected{false};
 std::atomic<float> gScannerZoom{1.0F};
 
@@ -41,6 +42,9 @@ float gHeadCenterYaw{};
 float gHeadCenterPitch{};
 bool gHeadCentered{};
 bool gWasAiming{};
+std::atomic_bool gAdsTrackingInputHeld{};
+std::atomic_bool gVehicleTrackingInputHeld{};
+bool gVehicleTrackingWasHeld{};
 bool gSettingsLoaded{};
 bool gHeadMouseReady{};
 bool gGameplayCameraAvailable{};
@@ -61,6 +65,8 @@ struct Settings
     int toggleKey{VK_F8};
     bool toggleBeep{true};
     bool trackingWhileAiming{false};
+    bool adsHoldToggleEnabled{true};
+    bool vehicleHoldInputEnabled{true};
     bool snapOnADS{true};
     float snapYawCountsPerRadian{2000.0F};
     float snapPitchCountsPerRadian{2000.0F};
@@ -231,6 +237,10 @@ void loadSettings()
         GetPrivateProfileIntW(L"Tracking", L"ToggleBeep", 1, path.c_str()) != 0;
     gSettings.trackingWhileAiming =
         GetPrivateProfileIntW(L"Tracking", L"TrackingWhileAiming", 0, path.c_str()) != 0;
+    gSettings.adsHoldToggleEnabled =
+        GetPrivateProfileIntW(L"Tracking", L"ADSHoldToggleEnabled", 1, path.c_str()) != 0;
+    gSettings.vehicleHoldInputEnabled =
+        GetPrivateProfileIntW(L"Tracking", L"VehicleHoldInputEnabled", 1, path.c_str()) != 0;
     gSettings.snapOnADS =
         GetPrivateProfileIntW(L"Tracking", L"SnapOnADS", 1, path.c_str()) != 0;
     gSettings.snapYawCountsPerRadian =
@@ -334,6 +344,8 @@ void getBoolSetting(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, bool* ou
     case 11: *out = gSettings.precisionScanGaze; break;
     case 12: *out = gSettings.extendedVisualHeadView; break;
     case 13: *out = gSettings.adsTargetDot; break;
+    case 15: *out = gSettings.adsHoldToggleEnabled; break;
+    case 17: *out = gSettings.vehicleHoldInputEnabled; break;
     default: *out = false; break;
     }
 }
@@ -412,6 +424,29 @@ void setBoolSetting(RED4ext::IScriptable*, RED4ext::CStackFrame* frame, void*, i
         break;
     case 14:
         gScannerTargetDetected.store(value, std::memory_order_release);
+        break;
+    case 15:
+        gSettings.adsHoldToggleEnabled = value;
+        if (!value) gAdsTrackingInputHeld.store(false, std::memory_order_release);
+        writeBool(L"ADSHoldToggleEnabled", value);
+        break;
+    case 16:
+        gAdsTrackingInputHeld.store(value, std::memory_order_release);
+        break;
+    case 17:
+        gSettings.vehicleHoldInputEnabled = value;
+        if (!value) gVehicleTrackingInputHeld.store(false, std::memory_order_release);
+        writeBool(L"VehicleHoldInputEnabled", value);
+        break;
+    case 18:
+        gVehicleActive.store(value, std::memory_order_release);
+        if (!value)
+        {
+            gVehicleTrackingInputHeld.store(false, std::memory_order_release);
+        }
+        break;
+    case 19:
+        gVehicleTrackingInputHeld.store(value, std::memory_order_release);
         break;
     default: break;
     }
@@ -628,6 +663,9 @@ bool updateCamera()
             gHeadMouseRemainderX = 0.0F;
             gHeadMouseRemainderY = 0.0F;
             gWasAiming = false;
+            gAdsTrackingInputHeld.store(false, std::memory_order_release);
+            gVehicleTrackingInputHeld.store(false, std::memory_order_release);
+            gVehicleTrackingWasHeld = false;
         }
         gGameWasForeground = false;
         return false;
@@ -688,6 +726,29 @@ bool updateCamera()
             std::clamp(gSettings.quickhackListBoundary, 0.05F, 0.50F);
     const bool scannerCameraHeld =
         scanning && rightMouseDown && gSettings.holdScannerCameraOnRightClick;
+    const bool weaponAdsCameraHeld =
+        aiming && gSettings.trackingWhileAiming &&
+        gSettings.adsHoldToggleEnabled &&
+        !gAdsTrackingInputHeld.load(std::memory_order_acquire);
+    const bool vehicleActive = gVehicleActive.load(std::memory_order_acquire);
+    const bool vehicleTrackingInputHeld =
+        gVehicleTrackingInputHeld.load(std::memory_order_acquire);
+    if (vehicleActive && gSettings.vehicleHoldInputEnabled &&
+        gVehicleTrackingWasHeld && !vehicleTrackingInputHeld)
+    {
+        gFilteredYaw = 0.0F;
+        gFilteredPitch = 0.0F;
+        gFilteredVisualHeadYaw = 0.0F;
+        gFilteredVisualHeadPitch = 0.0F;
+        gHeadCentered = false;
+        gHeadMouseReady = false;
+        gHeadMouseRemainderX = 0.0F;
+        gHeadMouseRemainderY = 0.0F;
+    }
+    gVehicleTrackingWasHeld = vehicleActive && vehicleTrackingInputHeld;
+    const bool vehicleCameraHeld =
+        vehicleActive && gSettings.vehicleHoldInputEnabled &&
+        !vehicleTrackingInputHeld;
     const bool scannerTargetDetected =
         scanning && gScannerTargetDetected.load(std::memory_order_acquire);
     const auto now = std::chrono::steady_clock::now();
@@ -710,7 +771,8 @@ bool updateCamera()
     const bool gazeFrozen = gQuickhackTrackingHeld;
     // Right mouse remains an explicit full-camera hold. Automatic target/list
     // guarding freezes gaze only so head tracking remains available.
-    const bool trackingFrozen = scannerCameraHeld;
+    const bool trackingFrozen =
+        scannerCameraHeld || weaponAdsCameraHeld || vehicleCameraHeld;
     const float scannerZoom = std::max(
         1.0F, gScannerZoom.load(std::memory_order_acquire));
     const float scannerZoomBlend = std::clamp((scannerZoom - 1.0F) / 5.0F, 0.0F, 1.0F);
@@ -986,6 +1048,9 @@ bool onExit(RED4ext::CGameApplication*)
     gCameraReady = false;
     gStableGazeReady = false;
     gWasAiming = false;
+    gAdsTrackingInputHeld.store(false, std::memory_order_release);
+    gVehicleTrackingInputHeld.store(false, std::memory_order_release);
+    gVehicleTrackingWasHeld = false;
     gHeadMouseReady = false;
     gHeadMouseRemainderX = 0.0F;
     gHeadMouseRemainderY = 0.0F;
@@ -1078,7 +1143,7 @@ RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* info)
 {
     info->name = L"CyberEye2077";
     info->author = L"CyberEye2077 contributors";
-    info->version = RED4EXT_V1_SEMVER(0, 5, 0);
+    info->version = RED4EXT_V1_SEMVER(0, 5, 1);
     info->runtime = RED4EXT_V1_RUNTIME_VERSION_LATEST;
     info->sdk = RED4EXT_V1_SDK_VERSION_CURRENT;
 }

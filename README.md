@@ -3,7 +3,7 @@
 Native gaze- and head-assisted first-person camera control for Cyberpunk 2077
 using the Tobii Eye Tracker 5.
 
-Current release: **v0.5.0**
+Current release: **v0.5.1**
 
 ## What it does
 
@@ -27,7 +27,10 @@ Current release: **v0.5.0**
 - Adds a native-style **Mods > CyberEye2077** page with live, persistent
   controls for features, sensitivity, response, scanner behavior, and ADS.
 - Supports `F8` tracking toggle, `F9` head recentering, and an experimental
-  `Left Alt` gaze cursor for compatible menus.
+  `Left Alt` gaze cursor for compatible menus. During continuous weapon ADS,
+  the camera stays fixed until a customizable CET tracking input is held.
+- Offers a separate customizable hold input for vehicles: the camera remains
+  fixed while driving unless that input is held.
 - Runs as a native RED4ext plugin; no separate EXE or console is required.
 
 This is gaze/head-assisted camera control, not automatic enemy detection,
@@ -54,13 +57,13 @@ Useful links:
 1. Install and calibrate Tobii Experience.
 2. Install RED4ext 1.30.0 or newer through Vortex.
 3. Install Cyber Engine Tweaks and Native Settings UI through Vortex.
-4. Download `CyberEye2077-v0.5.0.zip`.
+4. Download `CyberEye2077-v0.5.1.zip`.
 5. Open Vortex and select Cyberpunk 2077.
 6. Drag the ZIP into the **Mods** page, or use **Install From File**.
 7. Enable the mod and click **Deploy Mods**.
 8. Fully close and restart Cyberpunk 2077.
 
-When updating, let v0.5.0 replace the older CyberEye2077 version. Do not
+When updating, let v0.5.1 replace the older CyberEye2077 version. Do not
 leave two versions enabled.
 
 ## Manual install
@@ -68,7 +71,7 @@ leave two versions enabled.
 1. Fully close Cyberpunk 2077.
 2. Open the Cyberpunk 2077 installation folder. In Steam, this is available
    through **Properties > Installed Files > Browse**.
-3. Extract the contents of `CyberEye2077-v0.5.0.zip` directly into
+3. Extract the contents of `CyberEye2077-v0.5.1.zip` directly into
    that folder.
 4. Allow files from an older version to be replaced.
 5. Start the game normally.
@@ -123,6 +126,8 @@ the file outside the game.
 | --- | --- |
 | `F8` | Toggle gaze and head tracking |
 | `F9` | Recenter head tracking |
+| Customizable CET binding | Hold to temporarily enable tracking during weapon ADS; releasing it holds the camera still |
+| Customizable vehicle binding | Hold to temporarily enable tracking in a vehicle; releasing it recenters and holds the camera still |
 | Right mouse | Enter ADS and snap once to the tracked view |
 | Hold `Left Alt` | Experimental gaze cursor for compatible menus |
 
@@ -151,7 +156,7 @@ Edit this file while the game is closed:
 Cyberpunk 2077\red4ext\plugins\CyberEye2077\CyberEye2077.ini
 ```
 
-Default v0.5.0 configuration:
+Default v0.5.1 configuration:
 
 ```ini
 [Tracking]
@@ -160,6 +165,8 @@ ToggleEnabled=1
 ToggleVirtualKey=119
 ToggleBeep=1
 TrackingWhileAiming=0
+ADSHoldToggleEnabled=1
+VehicleHoldInputEnabled=1
 SnapOnADS=1
 SnapYawCountsPerRadian=2000
 SnapPitchCountsPerRadian=2000
@@ -205,6 +212,8 @@ Important settings:
 | `Enabled` | Initial tracking state when the game starts |
 | `ToggleVirtualKey` | Windows virtual-key code used for the toggle; `119` is `F8` |
 | `TrackingWhileAiming` | Continuous visual tracking during ADS; keep at `0` to avoid weapon/camera misalignment |
+| `ADSHoldToggleEnabled` | Keeps the ADS camera fixed by default and enables tracking only while the customizable CET input is held |
+| `VehicleHoldInputEnabled` | `1`: track only while the customizable vehicle input is held. `0`: keep tracking continuously active while driving |
 | `SnapOnADS` | Enables the one-time tracked-view snap when ADS begins |
 | `SnapYawCountsPerRadian` | Horizontal ADS snap strength for the complete gaze/head visual direction |
 | `SnapPitchCountsPerRadian` | Vertical ADS snap strength for the complete gaze/head visual direction |
@@ -261,7 +270,7 @@ Important settings:
 - ADS snap stops short: increase both `Snap*CountsPerRadian` values.
 - ADS snap overshoots: decrease both `Snap*CountsPerRadian` values.
 - Horizontal and vertical ADS snap differ: tune the two snap values separately.
-- The tested v0.5.0 ADS snap default is `2000` for both axes. The in-game
+- The tested v0.5.1 ADS snap default is `2000` for both axes. The in-game
   controls support values up to `6000` for other mouse/game sensitivities.
 - Camera moves while reading quickhacks: increase `QuickhackListBoundary`.
 - Quickhack guard activates too far from the list: decrease
@@ -310,7 +319,7 @@ plugin entry, verify the installation path and RED4ext version.
 
 ### Tracking direction is wrong
 
-Restore the v0.5.0 defaults:
+Restore the v0.5.1 defaults:
 
 ```ini
 GazePitchRadians=-0.17
@@ -328,7 +337,7 @@ object before using it in combat.
 
 Editing the deployed INI changes only the current deployed copy. A later
 Vortex redeploy can restore the INI from its staging folder. Either edit the
-mod's INI through Vortex or install v0.5.0 again and then deploy.
+mod's INI through Vortex or install v0.5.1 again and then deploy.
 
 ## Current limitations
 
@@ -354,6 +363,11 @@ Cyberpunk 2077\bin\x64\plugins\cyber_engine_tweaks\mods\CyberEye2077\
 Do not remove RED4ext if other installed mods require it.
 
 ## Version history
+
+### v0.5.1
+
+See [CHANGELOG_v0.5.1.md](CHANGELOG_v0.5.1.md) for the customizable ADS and
+vehicle tracking controls added since v0.5.0.
 
 ### v0.5.0
 

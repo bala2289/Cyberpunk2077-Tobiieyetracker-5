@@ -3,10 +3,10 @@
 ## Suggested listing
 
 - **Name:** CyberEye2077
-- **Version:** 0.5.0
+- **Version:** 0.5.1
 - **Category:** Gameplay
-- **Main file:** `CyberEye2077-v0.5.0.zip`
-- **Main-file version:** 0.5.0
+- **Main file:** `CyberEye2077-v0.5.1.zip`
+- **Main-file version:** 0.5.1
 - **Required mods:** RED4ext 1.30.0 or newer, Cyber Engine Tweaks, and Native Settings UI
 - **Required hardware:** Tobii Eye Tracker 5
 - **Game version tested:** Cyberpunk 2077 2.31
@@ -118,30 +118,22 @@ Cyberpunk 2077 is owned by CD PROJEKT S.A. Tobii and Eye Tracker 5 are Tobii AB
 products. This project is unofficial and unaffiliated with either company.
 ```
 
-## Paste-ready v0.5.0 changelog
+## Paste-ready v0.5.1 changelog
 
 ```text
-- Renamed the mod, plugin, configuration, and documentation to CyberEye2077.
-- Added an in-game Native Settings UI with immediate, persistent controls.
-- Added precision scanner gaze with dedicated response settings and live
-  zoom-based 1x/6x gaze and head sensitivity interpolation.
-- Added a 750 ms latched scanner/quickhack gaze hold that retains head movement.
-- Added a right-click scanner hold that freezes the complete tracked camera.
-- Added extended visual head range independently of optional, smoothed
-  head-driven character turning.
-- Disabled head-driven mouse input outside active gameplay.
-- Added an optional experimental ADS target marker constrained to the game
-  window and driven by the configured snap values.
-- Corrected the complete gaze/head ADS transfer and set the tested horizontal
-  and vertical snap defaults to 2000.
-- Corrected gaze response limiting.
-- Added neutral camera/input reset and a 500 ms resume delay after Alt-Tab.
-- Updated the tested default gaze and head sensitivity values.
+- Added a customizable CET keyboard/mouse binding that enables tracking only
+  while held during continuous weapon ADS.
+- Added a separate customizable CET binding for temporary vehicle tracking.
+- Added an in-game vehicle mode choice between continuous tracking and tracking
+  only while the assigned vehicle input is held.
+- Releasing the vehicle tracking input recenters the tracked camera, clears
+  pending head movement, and resets the head baseline before holding still.
+- Both new hold actions are silent and ignored outside active gameplay.
 ```
 
 ## Before publishing
 
-1. Upload `CyberEye2077-v0.5.0.zip` as the main file.
+1. Upload `CyberEye2077-v0.5.1.zip` as the main file.
 2. Add RED4ext, Cyber Engine Tweaks, and Native Settings UI as required Nexus dependencies.
 3. State clearly that Tobii Eye Tracker 5 hardware and Tobii Experience are
    required.

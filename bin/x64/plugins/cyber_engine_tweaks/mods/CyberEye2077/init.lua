@@ -32,12 +32,22 @@ end
 
 local lastScannerActive = false
 local lastGameplayActive = false
+local lastVehicleActive = false
 local lastScannerTargetDetected = false
 local lastScannerZoom = 1.0
+
+registerInput("CyberEye2077_ADSTemporaryTracking", "CyberEye2077: Hold for ADS tracking", function(pressed)
+    if not pressed or lastGameplayActive then setBool(16, pressed) end
+end)
+
+registerInput("CyberEye2077_VehicleTemporaryTracking", "CyberEye2077: Hold for vehicle tracking", function(pressed)
+    if not pressed or lastGameplayActive then setBool(19, pressed) end
+end)
 
 registerForEvent("onUpdate", function()
     local active = false
     local gameplayActive = false
+    local vehicleActive = false
     local scannerTargetDetected = false
     local scannerZoom = 1.0
     local ok = pcall(function()
@@ -48,6 +58,7 @@ registerForEvent("onUpdate", function()
             not requests:IsPreGame() and not requests:IsGamePaused() then
             gameplayActive = true
         end
+        vehicleActive = Game.GetMountedVehicle(player) ~= nil
         local defs = GetAllBlackboardDefs()
         local blackboard = Game.GetBlackboardSystem():GetLocalInstanced(
             player:GetEntityID(), defs.PlayerStateMachine)
@@ -72,6 +83,10 @@ registerForEvent("onUpdate", function()
         lastGameplayActive = gameplayActive
         setBool(10, gameplayActive)
     end
+    if vehicleActive ~= lastVehicleActive then
+        lastVehicleActive = vehicleActive
+        setBool(18, vehicleActive)
+    end
     if scannerTargetDetected ~= lastScannerTargetDetected then
         lastScannerTargetDetected = scannerTargetDetected
         setBool(14, scannerTargetDetected)
@@ -85,6 +100,7 @@ end)
 registerForEvent("onShutdown", function()
     setBool(7, false)
     setBool(10, false)
+    setBool(18, false)
     setBool(14, false)
     setFloat(19, 1.0)
 end)
@@ -113,6 +129,12 @@ registerForEvent("onInit", function()
     settings.addSwitch(root .. "/features", "Continuous tracking during weapon ADS",
         "Keep visual tracking active during weapon ADS. Scanner mode is unaffected.",
         getBool(3, false), false, function(value) setBool(3, value) end)
+    settings.addSwitch(root .. "/features", "Hold input for ADS tracking",
+        "Keep the ADS camera fixed by default. Hold the customizable CET binding to temporarily enable continuous tracking.",
+        getBool(15, true), true, function(value) setBool(15, value) end)
+    settings.addSwitch(root .. "/features", "Require hold input for vehicle tracking",
+        "ON: camera stays fixed and tracks only while the CET vehicle input is held. OFF: tracking remains continuously active while driving.",
+        getBool(17, true), true, function(value) setBool(17, value) end)
     settings.addSwitch(root .. "/features", "Snap tracked view on ADS", "",
         getBool(4, true), true, function(value) setBool(4, value) end)
     settings.addSwitch(root .. "/features", "Alt gaze cursor",
