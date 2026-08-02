@@ -2,12 +2,12 @@
 
 ## Suggested listing
 
-- **Name:** Cyberpunk Tobii Native - Eye and Head Tracking
-- **Version:** 0.4.1
+- **Name:** CyberEye2077
+- **Version:** 0.5.1
 - **Category:** Gameplay
-- **Main file:** `CyberpunkTobii-Native-v0.4.1.zip`
-- **Main-file version:** 0.4.1
-- **Required mod:** RED4ext 1.30.0 or newer
+- **Main file:** `CyberEye2077-v0.5.1.zip`
+- **Main-file version:** 0.5.1
+- **Required mods:** RED4ext 1.30.0 or newer, Cyber Engine Tweaks, and Native Settings UI
 - **Required hardware:** Tobii Eye Tracker 5
 - **Game version tested:** Cyberpunk 2077 2.31
 - **Mod manager:** Vortex supported
@@ -17,11 +17,13 @@
 Native Tobii Eye Tracker 5 gaze and head control for Cyberpunk 2077. Includes
 smooth first-person camera movement, F8 toggle, F9 recenter, quickhack/scanner
 assistance, and a configurable snap to the tracked view when entering ADS.
+Includes an in-game Native Settings UI page with live feature and sensitivity
+controls.
 
 ## Paste-ready Nexus description
 
 ```text
-[b]Cyberpunk Tobii Native[/b]
+[b]CyberEye2077[/b]
 
 Adds native gaze- and head-assisted first-person camera control to Cyberpunk
 2077 using the Tobii Eye Tracker 5.
@@ -35,6 +37,7 @@ Adds native gaze- and head-assisted first-person camera control to Cyberpunk
 [*]F8 toggle with confirmation beep
 [*]F9 head-tracking recenter
 [*]Configurable sensitivity, smoothing, deadzone, range, and ADS snap strength
+[*]In-game Native Settings UI page with live controls and persistent settings
 [*]Native RED4ext plugin; no separate EXE or console window
 [/list]
 
@@ -48,6 +51,8 @@ weapons, or provide multiplayer automation.
 [*]Tobii Eye Tracker 5
 [*]Tobii Experience installed and calibrated
 [*][url=https://www.nexusmods.com/cyberpunk2077/mods/2380]RED4ext 1.30.0 or newer[/url]
+[*][url=https://www.nexusmods.com/cyberpunk2077/mods/107]Cyber Engine Tweaks[/url]
+[*][url=https://www.nexusmods.com/cyberpunk2077/mods/3518]Native Settings UI[/url]
 [/list]
 
 [b]Vortex installation[/b]
@@ -55,6 +60,7 @@ weapons, or provide multiplayer automation.
 [list=1]
 [*]Install and calibrate Tobii Experience.
 [*]Install RED4ext 1.30.0 or newer.
+[*]Install Cyber Engine Tweaks and Native Settings UI.
 [*]Install this ZIP through Vortex.
 [*]Enable the mod and Deploy Mods.
 [*]Fully restart Cyberpunk 2077.
@@ -66,7 +72,7 @@ Extract the ZIP directly into the Cyberpunk 2077 game folder. The final path
 must be:
 
 [code]
-Cyberpunk 2077\red4ext\plugins\CyberpunkTobii\CyberpunkTobii.dll
+Cyberpunk 2077\red4ext\plugins\CyberEye2077\CyberEye2077.dll
 [/code]
 
 [b]Controls[/b]
@@ -87,8 +93,8 @@ SnapYawCountsPerRadian=575
 SnapPitchCountsPerRadian=575
 [/code]
 
-If it overshoots, decrease them. The game must be fully restarted after INI
-changes.
+If it overshoots, decrease them. In-game Native Settings UI changes apply
+immediately; restart after editing the INI manually.
 
 [b]Important limitations[/b]
 
@@ -112,27 +118,27 @@ Cyberpunk 2077 is owned by CD PROJEKT S.A. Tobii and Eye Tracker 5 are Tobii AB
 products. This project is unofficial and unaffiliated with either company.
 ```
 
-## Paste-ready v0.4.1 changelog
+## Paste-ready v0.5.1 changelog
 
 ```text
-- Reduced horizontal and vertical eye-tracking sensitivity by 20%.
-- Added one-time aim snap to the tracked view when entering ADS.
-- Added separate horizontal and vertical ADS snap calibration.
-- Added F8 enable/disable toggle and F9 head recenter.
-- Corrected horizontal head direction and vertical gaze direction.
-- Increased head-tracking range and improved gaze smoothing.
-- Disabled continuous tracked-camera offset during ADS by default to keep
-  weapon aim aligned.
+- Added a customizable CET keyboard/mouse binding that enables tracking only
+  while held during continuous weapon ADS.
+- Added a separate customizable CET binding for temporary vehicle tracking.
+- Added an in-game vehicle mode choice between continuous tracking and tracking
+  only while the assigned vehicle input is held.
+- Releasing the vehicle tracking input recenters the tracked camera, clears
+  pending head movement, and resets the head baseline before holding still.
+- Both new hold actions are silent and ignored outside active gameplay.
 ```
 
 ## Before publishing
 
-1. Upload `CyberpunkTobii-Native-v0.4.1.zip` as the main file.
-2. Add RED4ext as a required Nexus dependency.
+1. Upload `CyberEye2077-v0.5.1.zip` as the main file.
+2. Add RED4ext, Cyber Engine Tweaks, and Native Settings UI as required Nexus dependencies.
 3. State clearly that Tobii Eye Tracker 5 hardware and Tobii Experience are
    required.
 4. Add at least one screenshot showing the installed
-   `red4ext\plugins\CyberpunkTobii` folder.
+   `red4ext\plugins\CyberEye2077` folder.
 5. Add a screenshot or short video demonstrating gaze/head camera movement,
    `F8`, `F9`, and ADS snap.
 6. Confirm the Nexus permissions selections match the MIT license and the
